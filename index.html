@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>イライザ — ELIZA型対話システム</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif; background: #f4f1ea; color: #333; display: flex; justify-content: center; min-height: 100vh; }
+  .app { width: 100%; max-width: 640px; display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+  header { padding: 20px 16px 12px; text-align: center; }
+  header h1 { font-size: 28px; letter-spacing: .2em; font-weight: 600; }
+  header p { font-size: 13px; color: #777; margin-top: 6px; line-height: 1.6; }
+  #chat { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 82%; padding: 10px 14px; border-radius: 18px; line-height: 1.7; font-size: 15px; white-space: pre-wrap; word-break: break-word; }
+  .eliza { background: #fff; align-self: flex-start; border-bottom-left-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .user { background: #7a9e7e; color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
+  form { display: flex; gap: 8px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: #f4f1ea; }
+  input { flex: 1; padding: 12px 16px; border: 1px solid #ddd; border-radius: 24px; font-size: 16px; outline: none; background: #fff; }
+  input:focus { border-color: #7a9e7e; }
+  button { padding: 12px 20px; border: none; border-radius: 24px; background: #7a9e7e; color: #fff; font-size: 15px; cursor: pointer; }
+  button:active { opacity: .8; }
+  .hint { text-align: center; font-size: 12px; color: #999; padding-bottom: 8px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>イライザ</h1>
+    <p>1966年の対話プログラム ELIZA をまねた、ルールベースの聞き役です。<br>思っていることを、そのまま話してみてください。</p>
+  </header>
+  <div id="chat"></div>
+  <form id="form">
+    <input id="input" type="text" placeholder="メッセージを入力…" autocomplete="off" autofocus>
+    <button type="submit">送信</button>
+  </form>
+  <div class="hint">「さようなら」で会話を終えます</div>
+</div>
+<script>
+// ===== ELIZA型 ルールベース対話エンジン =====
+// 入力文をパターンに照合し、捕捉した部分を人称変換して応答に埋め込む。
+
+const reflections = [
+  ["私は", "あなたは"], ["私が", "あなたが"], ["私の", "あなたの"], ["私を", "あなたを"], ["私に", "あなたに"], ["私", "あなた"],
+  ["あなたは", "私は"], ["あなたが", "私が"], ["あなたの", "私の"], ["あなたを", "私を"], ["あなた", "私"],
+  ["僕は", "あなたは"], ["僕が", "あなたが"], ["僕の", "あなたの"], ["僕", "あなた"],
+  ["自分は", "あなたは"], ["自分が", "あなたが"], ["自分の", "あなたの"],
+];
+function reflect(text) {
+  let out = text;
+  const placeholders = [];
+  reflections.forEach(([from, to], i) => {
+    if (out.includes(from)) {
+      out = out.split(from).join("\u0001" + i + "\u0002");
+      placeholders.push([i, to]);
+    }
+  });
+  placeholders.forEach(([i, to]) => {
+    out = out.split("\u0001" + i + "\u0002").join(to);
+  });
+  return out.replace(/[。．.!！?？]+$/, "");
+}
+
+const rules = [
+  [/さようなら|バイバイ|おわり|終わり/, ["さようなら。また話したくなったら来てくださいね。", "お話しできてよかったです。またどうぞ。"], true],
+  [/^(こんにちは|こんばんは|おはよう|やあ|はじめまして)/, ["こんにちは。今日はどんな気分ですか？", "こんにちは。何か気になっていることはありますか？"]],
+  [/ありがとう/, ["どういたしまして。ほかに話したいことはありますか？", "そう言ってもらえると嬉しいです。"]],
+  [/私は(.+?)が好き/, ["なぜ$1が好きなのですか？", "$1のどんなところに惹かれるのですか？", "$1が好きだという気持ち、もう少し聞かせてください。"]],
+  [/私は(.+?)が嫌い|(.+?)が嫌い/, ["なぜ嫌いだと感じるのですか？", "嫌いだと思うきっかけは何でしたか？"]],
+  [/私は(.+?)したい/, ["なぜ$1したいと思うのですか？", "$1できたら、どんな気持ちになりそうですか？"]],
+  [/私は(.+?)できない/, ["なぜ$1できないと感じるのですか？", "$1できるようになるには、何が必要だと思いますか？"]],
+  [/私は(.+?)です|私は(.+?)だ/, ["なぜそう思うのですか？", "いつからそう感じるようになりましたか？", "そう感じるのは、どんなときですか？"]],
+  [/疲れ|つかれ/, ["お疲れのようですね。何が一番疲れさせているのですか？", "少し休めそうですか？疲れの原因を聞かせてください。"]],
+  [/眠い|眠れ|寝不足/, ["眠れない夜はつらいですね。何が頭に浮かんでいますか？", "よく眠れる日と眠れない日、違いはありますか？"]],
+  [/悲し|泣き|涙/, ["悲しい気持ちなのですね。何がありましたか？", "その悲しさは、いつから続いているのですか？"]],
+  [/嬉し|うれし|楽しか|楽しみ/, ["嬉しいことがあったのですね。詳しく聞かせてください。", "その嬉しさは、誰かと分かち合いましたか？"]],
+  [/不安|心配/, ["何が一番不安ですか？", "その不安は、現実に起こりそうなことですか？"]],
+  [/怒|イライラ|腹が立/, ["怒りを感じるのですね。何がきっかけでしたか？", "その怒りの奥には、どんな気持ちがありそうですか？"]],
+  [/母|お母さん|父|お父さん|家族/, ["ご家族のことをもう少し聞かせてください。", "家族との関係は、あなたにとってどんなものですか？"]],
+  [/友達|友人/, ["その友達とは、どんな関係ですか？", "友達のことで気になっていることは何ですか？"]],
+  [/彼氏|彼女|恋人|好きな人/, ["その人のどんなところが気になっていますか？", "二人の関係は、今どんな感じですか？"]],
+  [/夢を見|夢で/, ["その夢は、あなたにとって何を意味していると思いますか？", "夢の中で、どんな気持ちでしたか？"]],
+  [/学校|大学|授業|試験|テスト/, ["学校のことですね。今一番気になっているのは何ですか？", "勉強のことで、誰かに相談できていますか？"]],
+  [/仕事|バイト|アルバイト|職場/, ["お仕事のことで、何か引っかかっていることがありますか？", "仕事の中で、一番大変なのはどんな場面ですか？"]],
+  [/野球|試合|球場/, ["野球の話ですね。観戦のどんな瞬間が一番好きですか？", "野球を見ているとき、どんな気持ちになりますか？"]],
+  [/なぜ|どうして/, ["なぜだと思いますか？", "その理由を、あなた自身はどう考えていますか？"]],
+  [/はい|うん|そうですね|そう思う/, ["もう少し詳しく聞かせてください。", "そう感じる理由は何ですか？"]],
+  [/いいえ|違う|ちがう/, ["なぜそう思うのですか？", "では、どう感じているのですか？"]],
+  [/わからない|分からない/, ["分からない、という気持ちをもう少し聞かせてください。", "何が分かれば、少し楽になりそうですか？"]],
+  [/あなたは(.+?)ですか|あなたは(.+?)[？?]/, ["私のことより、あなたのことを聞かせてください。", "なぜそれが気になるのですか？"]],
+  [/(.+?)と思う/, ["なぜそう思うのですか？", "その考えは、いつから持っていますか？"]],
+  [/(.+?)です[。．]?$/, ["なるほど。もう少し聞かせてください。", "そうなのですね。そのことについて、どう感じていますか？"]],
+];
+
+const fallbacks = [
+  "なるほど。もう少し詳しく聞かせてください。",
+  "そう感じるのは、なぜだと思いますか？",
+  "そのことについて、どう感じていますか？",
+  "興味深いですね。続けてください。",
+  "それはあなたにとって、どんな意味がありますか？",
+  "もう少し、その気持ちを言葉にしてみてください。",
+];
+
+let lastFallback = -1;
+function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+function respond(input) {
+  const text = input.trim();
+  for (const [pattern, responses, end] of rules) {
+    const m = text.match(pattern);
+    if (m) {
+      let reply = pick(responses);
+      const captured = m.slice(1).find(g => g !== undefined);
+      if (captured && reply.includes("$1")) {
+        reply = reply.replace("$1", reflect(captured));
+      }
+      return { reply, end: !!end };
+    }
+  }
+  let i;
+  do { i = Math.floor(Math.random() * fallbacks.length); } while (i === lastFallback);
+  lastFallback = i;
+  return { reply: fallbacks[i], end: false };
+}
+
+// ===== UI =====
+const chat = document.getElementById("chat");
+const form = document.getElementById("form");
+const input = document.getElementById("input");
+let ended = false;
+
+function addMessage(text, who) {
+  const div = document.createElement("div");
+  div.className = "msg " + who;
+  div.textContent = text;
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+addMessage("こんにちは、私はイライザです。今日はどんなことを話しましょうか？", "eliza");
+
+form.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+  addMessage(text, "user");
+  input.value = "";
+  if (ended) {
+    ended = false;
+    setTimeout(() => addMessage("また話せて嬉しいです。今日はどうしましたか？", "eliza"), 500);
+    return;
+  }
+  const { reply, end } = respond(text);
+  ended = end;
+  setTimeout(() => addMessage(reply, "eliza"), 450 + Math.random() * 500);
+});
+</script>
+</body>
+</html>
