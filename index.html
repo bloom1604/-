@@ -21,6 +21,9 @@
   button { padding: 12px 20px; border: none; border-radius: 24px; background: #7a9e7e; color: #fff; font-size: 15px; cursor: pointer; }
   button:active { opacity: .8; }
   .hint { text-align: center; font-size: 12px; color: #999; padding-bottom: 8px; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; padding: 0 16px 4px; }
+  .chip { padding: 7px 13px; border: 1px solid #c9d6ca; border-radius: 999px; background: #fff; color: #4c6b50; font-size: 13px; cursor: pointer; }
+  .typing { color: #999; letter-spacing: .2em; }
 </style>
 </head>
 <body>
@@ -30,6 +33,7 @@
     <p>1966年の対話プログラム ELIZA をまねた、ルールベースの聞き役です。<br>思っていることを、そのまま話してみてください。</p>
   </header>
   <div id="chat"></div>
+  <div class="chips" id="chips"></div>
   <form id="form">
     <input id="input" type="text" placeholder="メッセージを入力…" autocomplete="off" autofocus>
     <button type="submit">送信</button>
@@ -65,6 +69,17 @@ const rules = [
   [/さようなら|バイバイ|おわり|終わり/, ["さようなら。また話したくなったら来てくださいね。", "お話しできてよかったです。またどうぞ。"], true],
   [/^(こんにちは|こんばんは|おはよう|やあ|はじめまして)/, ["こんにちは。今日はどんな気分ですか？", "こんにちは。何か気になっていることはありますか？"]],
   [/ありがとう/, ["どういたしまして。ほかに話したいことはありますか？", "そう言ってもらえると嬉しいです。"]],
+  [/何が好き|好きなもの.*覚え|好き.*覚えてる/, ["__RECALL_LIKE__"]],
+  [/私の名前|名前.*覚え/, ["__RECALL_NAME__"]],
+  [/名前は(.+?)です|(.+?)と呼んで/, ["__SET_NAME__"]],
+  [/ご飯|ごはん|食べ|美味し|おいし|ラーメン|寿司|カレー|コーヒー/, ["食べ物の話、いいですね。最近いちばん美味しかったものは何ですか？", "それを食べると、どんな気持ちになりますか？", "誰かと一緒に食べることが多いですか？"]],
+  [/音楽|歌|曲|ライブ|ピアノ|ギター/, ["音楽の話ですね。どんな曲をよく聴きますか？", "その音楽を聴くと、どんな場面を思い出しますか？"]],
+  [/映画|ドラマ|アニメ|本を読|小説|漫画/, ["面白そうですね。どんなところが心に残りましたか？", "その作品に出会ったきっかけは何でしたか？"]],
+  [/旅行|行きたい|温泉|海に|山に/, ["いいですね。行ったら、まず何をしたいですか？", "誰と行くのが理想ですか？"]],
+  [/寒い|暑い|雨|雪|天気/, ["天気は気分にも影響しますよね。今日はどんな一日になりそうですか？", "こんな日は、家でゆっくりしたいですか？それとも外に出たいですか？"]],
+  [/悩み|相談|困って/, ["聞かせてください。何に一番困っていますか？", "その悩みは、いつ頃から続いていますか？"]],
+  [/暇|ひま|退屈/, ["暇な時間、悪くないですよね。今いちばんしたいことは何ですか？", "最近、時間を忘れるほど夢中になったことはありますか？"]],
+  [/かわいい|可愛い|すごい|最高/, ["そう感じるのは、どんなところですか？", "その気持ち、もう少し聞かせてください。"]],
   [/私は(.+?)が好き/, ["なぜ$1が好きなのですか？", "$1のどんなところに惹かれるのですか？", "$1が好きだという気持ち、もう少し聞かせてください。"]],
   [/私は(.+?)が嫌い|(.+?)が嫌い/, ["なぜ嫌いだと感じるのですか？", "嫌いだと思うきっかけは何でしたか？"]],
   [/私は(.+?)したい/, ["なぜ$1したいと思うのですか？", "$1できたら、どんな気持ちになりそうですか？"]],
@@ -102,7 +117,17 @@ const fallbacks = [
 ];
 
 let lastFallback = -1;
-function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+const usedReplies = new Set();
+function pick(arr) {
+  const fresh = arr.filter(r => !usedReplies.has(r));
+  const choice = (fresh.length ? fresh : arr)[Math.floor(Math.random() * (fresh.length ? fresh.length : arr.length))];
+  usedReplies.add(choice);
+  return choice;
+}
+
+// 会話の中で覚えたこと（名前・好きなもの）を保持し、あとで話題に戻す
+const memory = { name: null, likes: [] };
+let lastTopic = null;
 
 function respond(input) {
   const text = input.trim();
@@ -111,9 +136,21 @@ function respond(input) {
     if (m) {
       let reply = pick(responses);
       const captured = m.slice(1).find(g => g !== undefined);
-      if (captured && reply.includes("$1")) {
+      if (reply === "__SET_NAME__" && captured) {
+        memory.name = reflect(captured).replace(/^(私は|僕は)/, "");
+        reply = memory.name + "さんですね。覚えました。今日はどんな気分ですか？";
+      } else if (reply === "__RECALL_NAME__") {
+        reply = memory.name ? "もちろん、" + memory.name + "さんですよね。" : "まだ聞いていませんでした。お名前を教えてもらえますか？";
+      } else if (reply === "__RECALL_LIKE__") {
+        reply = memory.likes.length ? "覚えていますよ。" + memory.likes.join("と") + "が好きなんですよね。" : "まだ聞いていませんでした。好きなものは何ですか？";
+      } else if (captured && reply.includes("$1")) {
         reply = reply.replace("$1", reflect(captured));
+        if (/が好き/.test(text) && !memory.likes.includes(captured)) memory.likes.push(captured);
       }
+      if (memory.name && Math.random() < 0.18 && !reply.includes(memory.name)) {
+        reply = memory.name + "さん、" + reply;
+      }
+      lastTopic = text;
       return { reply, end: !!end };
     }
   }
@@ -137,7 +174,16 @@ function addMessage(text, who) {
   chat.scrollTop = chat.scrollHeight;
 }
 
-addMessage("こんにちは、私はイライザです。今日はどんなことを話しましょうか？", "eliza");
+addMessage("こんにちは、私はイライザです。今日はどんなことを話しましょうか？よかったら、お名前も教えてください。", "eliza");
+
+// 話題のきっかけになる候補ボタン
+const chipsEl = document.getElementById("chips");
+["今日は少し疲れた", "野球が好き", "嬉しいことがあった", "悩みがある"].forEach(label => {
+  const b = document.createElement("button");
+  b.className = "chip"; b.type = "button"; b.textContent = label;
+  b.addEventListener("click", () => { input.value = label; form.requestSubmit(); });
+  chipsEl.appendChild(b);
+});
 
 form.addEventListener("submit", (e) => {
   e.preventDefault();
@@ -152,7 +198,10 @@ form.addEventListener("submit", (e) => {
   }
   const { reply, end } = respond(text);
   ended = end;
-  setTimeout(() => addMessage(reply, "eliza"), 450 + Math.random() * 500);
+  const typing = document.createElement("div");
+  typing.className = "msg eliza typing"; typing.textContent = "…";
+  chat.appendChild(typing); chat.scrollTop = chat.scrollHeight;
+  setTimeout(() => { typing.remove(); addMessage(reply, "eliza"); }, 600 + Math.random() * 700);
 });
 </script>
 </body>
